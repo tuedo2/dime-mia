@@ -1,0 +1,44 @@
+MIT License
+
+Copyright (c) 2026 The DIME authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Third-party components
+
+This repository reimplements or adapts baseline attacks and model code from
+prior work. Those components remain under their original licenses, and the
+corresponding papers should be cited when they are used:
+
+  * SecMI (Duan et al., ICML 2023) -- github.com/jinhaoduan/SecMI
+    Source of the CIFAR-10 / CIFAR-100 DDPM checkpoints and member splits
+    used here, and of the SecMI baseline.
+
+  * Guided Diffusion (Dhariwal & Nichol, NeurIPS 2021)
+    -- github.com/openai/guided-diffusion (MIT)
+    Source of the class-conditional 256x256 ImageNet checkpoint; the
+    adapter in guided_diffusion_adapter.py targets their model definition.
+
+  * Opacus (Meta) -- github.com/pytorch/opacus (Apache-2.0)
+    Used only by train_dpsgd.py for the DP-SGD defense section.
+
+No checkpoints, datasets, or other third-party data files are redistributed
+in this repository; see README section 2 and 3 for how to obtain each.

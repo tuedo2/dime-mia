@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below."
+title: "DIME: Query-Efficient Framework for Membership Inference on Diffusion Models"
+abstract: >-
+  Reference implementation of DIME, a query-efficient membership inference
+  attack on diffusion models, together with the Loss, PIA, SecMI, SimA and
+  SimA-MC baselines and the DP-SGD defense evaluation.
+authors:
+  - family-names: Do
+    given-names: Tue
+    affiliation: "University of Illinois Urbana-Champaign"
+  - family-names: Alabi
+    given-names: Daniel
+    affiliation: "University of Illinois Urbana-Champaign"
+license: MIT
+repository-code: "https://github.com/tuedo2/dime-mia"
+keywords:
+  - membership inference
+  - diffusion models
+  - privacy
+preferred-citation:
+  type: conference-paper
+  title: "DIME: Query-Efficient Framework for Membership Inference on Diffusion Models"
+  authors:
+    - family-names: Do
+      given-names: Tue
+      affiliation: "University of Illinois Urbana-Champaign"
+    - family-names: Alabi
+      given-names: Daniel
+      affiliation: "University of Illinois Urbana-Champaign"
+  collection-title: "Proceedings of the 36th USENIX Security Symposium (USENIX Security '27)"
+  publisher:
+    name: "USENIX Association"
+  year: 2027

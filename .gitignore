@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# Environments (README section 1 creates these in-tree)
+venv-mia/
+venv-mia-dpsgd/
+venv*/
+.venv/
+
+# Datasets, checkpoints and run outputs are NOT redistributed here.
+# See README sections 2-3 for how to obtain them.
+data/
+checkpoints/
+models/
+logs/
+results/
+*.pt
+*.pth
+*.npz
+*.tar
+*.tar.gz
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
