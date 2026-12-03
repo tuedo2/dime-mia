@@ -274,35 +274,11 @@ python evaluate_imagenet.py \
     --split_file data/v2_sub250.pt --methods sima --batch_size 8
 ```
 
-### Four things that are easy to get wrong
-
-**Attack the step-4000 checkpoint, not the final one.** By step 4000 each
-image has been seen about 128 times and the plain loss attack reaches ~69%
-AUC, which leaves the baselines unsaturated and the comparison between
-methods meaningful. Later checkpoints drive *every* attack to 99–100% AUC,
-where no method is distinguishable from any other.
-
-**Attack the raw `model_*.pt` weights, not the `ema_*` copies.** The raw
-weights are what the optimiser fitted, which is the right target for a
-memorisation claim.
-
-**Fine-tuning strength is the binding constraint, not attack design.** At
-`--lr 2e-5` with 2 images per class and 12 epochs — a plausible-looking
-configuration — the model's loss on its own training images does not move
-measurably and *no* attack beats chance at any timestep, even though the
-weights shift by ~1% in relative L2. At `--lr 5e-4` the model diverges
-instead: member and non-member loss both exceed the loss of predicting
-zero. `2e-4` sits just under that ceiling. `probe_memorization_t.py` is the
-cheap diagnostic for this — one network pass per image per timestep, well
-under an hour — and it is also how the `--t_grid` above was chosen.
-
 **One image per class is a deliberately easy regime.** With a
 class-conditional model it makes the member image the unique training
 example for its conditional. It corresponds to real few-shot fine-tuning,
 but the fine-tuned figures are **upper bounds**, not estimates of what a
-realistically trained model leaks. At 250 images per side the evaluation
-half holds 125 per side, so the null SD of AUC is 3.66pp and TPR@1%FPR has
-0.8% granularity; the AUC comparison carries the claim.
+realistically trained model leaks.
 
 Runtime on one 24 GB GPU: fine-tune ~2.5 h to step 4000 at ~0.45 it/s;
 each DIME arm ~50–70 min at two timesteps and one gamma; SimA ~10 min.
