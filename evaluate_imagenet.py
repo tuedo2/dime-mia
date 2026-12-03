@@ -200,10 +200,26 @@ def run_shape_method(label, member_calib, member_calib_labels, heldout_calib, he
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--checkpoint", type=str, required=True)
-    ap.add_argument("--imagenet1k_root", type=str, required=True)
-    ap.add_argument("--imagenetv2_root", type=str, required=True)
+    # Either --split_file (the self-split experiment) or both roots (the
+    # original ImageNet-1k-member / ImageNetV2-held-out design) must be given.
+    ap.add_argument("--imagenet1k_root", type=str, default=None)
+    ap.add_argument("--imagenetv2_root", type=str, default=None)
     ap.add_argument("--n_per_class", type=int, default=3)
-    ap.add_argument("--n_shadow_per_class", type=int, default=1)
+    ap.add_argument("--split_file", type=str, default=None,
+                     help="prebuilt self-split (.pt) from build_v2_selfsplit.py, "
+                          "optionally narrowed by subset_split.py. Members and "
+                          "non-members are disjoint halves of ImageNetV2, so "
+                          "they are identically distributed by construction. "
+                          "Overrides --imagenet1k_root/--imagenetv2_root.")
+    ap.add_argument("--max_per_side", type=int, default=None,
+                     help="subsample the split to this many images per side. "
+                          "Cost is roughly linear in it: at 5000/side and "
+                          "batch_size 8, Loss alone takes hours.")
+    ap.add_argument("--methods", type=str, default=None,
+                     help="comma-separated subset to run: loss,pia,sima,"
+                          "sima_mc,secmi. Default runs all five. Loss, PIA and "
+                          "SimA together are well under an hour at 250 "
+                          "images/side; SecMI and SimA-MC(30) are much slower.")
     ap.add_argument("--t_grid", type=int, nargs="+", default=list(range(0, 200, 10)))
     ap.add_argument("--secmi_k", type=int, default=15,
                      help="moderate compromise: standard default is 10 (expensive at this "
@@ -240,17 +256,28 @@ def main():
     model_wrapper = diffusion.model
     print("Loaded.")
 
-    member_images, member_labels, heldout_images, heldout_labels = load_imagenet_member_heldout(
-        args.imagenet1k_root, args.imagenetv2_root, n_per_class=args.n_per_class,
-        seed=args.seed)
-
-    import random as _random
-    shadow_rng = _random.Random(args.seed + 1)
-    tx = _base_transform(256)
-    imn1k_full = torchvision.datasets.ImageFolder(str(args.imagenet1k_root), transform=tx)
-    shadow_idx = sample_per_class(imn1k_full, n=args.n_shadow_per_class, rng=shadow_rng)
-    shadow_images = torch.stack([imn1k_full[i][0] for i in shadow_idx[:500]])
-    print(f"Shadow set: {shadow_images.shape[0]} images")
+    if args.split_file:
+        blob = torch.load(args.split_file)
+        member_images, member_labels = blob["member_images"], blob["member_labels"]
+        heldout_images, heldout_labels = blob["nonmember_images"], blob["nonmember_labels"]
+        dataset_desc = f"self-split {args.split_file}"
+        print(f"Loaded prebuilt split: {args.split_file}")
+        print(f"  {len(member_images)} members / {len(heldout_images)} non-members")
+        if args.max_per_side and args.max_per_side < len(member_images):
+            keep_m = rng.permutation(len(member_images))[: args.max_per_side]
+            keep_h = rng.permutation(len(heldout_images))[: args.max_per_side]
+            member_images, member_labels = member_images[keep_m], member_labels[keep_m]
+            heldout_images, heldout_labels = heldout_images[keep_h], heldout_labels[keep_h]
+            print(f"  subsampled to {len(member_images)} per side (--max_per_side)")
+    else:
+        if not (args.imagenet1k_root and args.imagenetv2_root):
+            ap.error("give --split_file, or both --imagenet1k_root and "
+                     "--imagenetv2_root")
+        member_images, member_labels, heldout_images, heldout_labels = \
+            load_imagenet_member_heldout(
+                args.imagenet1k_root, args.imagenetv2_root,
+                n_per_class=args.n_per_class, seed=args.seed)
+        dataset_desc = "ImageNet-1k (member) / ImageNetV2 (held-out)"
 
     def split_val_test(n):
         perm = rng.permutation(n)
@@ -270,6 +297,21 @@ def main():
     labels_eval = np.concatenate([np.ones(len(member_eval)), np.zeros(len(heldout_eval))])
 
     results = {}
+
+    _ALL_METHODS = ("loss", "pia", "sima", "sima_mc", "secmi")
+    if args.methods:
+        selected = tuple(m.strip() for m in args.methods.split(",") if m.strip())
+        unknown = [m for m in selected if m not in _ALL_METHODS]
+        if unknown:
+            ap.error(f"unknown --methods {unknown}; choose from {list(_ALL_METHODS)}")
+    else:
+        selected = _ALL_METHODS
+
+    def run(name):
+        if name in selected:
+            return True
+        print(f"\n[skipping {name} (--methods)]")
+        return False
 
     def calibrate_and_eval(method_label, stat_fn, higher_raw_means_member, t_candidates,
                             batched_fn=compute_stat_batched_labeled, q=1):
@@ -300,52 +342,61 @@ def main():
         print(f"  [{method_label}] TEST: AUC={metrics['auc']:.4f} ASR={metrics['asr']:.4f} "
               f"TPR@1%FPR={metrics['tpr@1%fpr']:.4f}")
 
-    print("\n=== Loss ===")
-    t0 = time.time()
-    calibrate_and_eval("Loss", lambda x0, t: loss_statistic(diffusion, x0, t, device),
-                        higher_raw_means_member=False, t_candidates=args.t_grid)
-    print(f"  ({time.time()-t0:.1f}s)")
-
-    print("\n=== PIA ===")
-    t0 = time.time()
-    calibrate_and_eval("PIA", lambda x0, t: pia_statistic(diffusion, x0, t, device),
-                        higher_raw_means_member=False, t_candidates=args.t_grid)
-    print(f"  ({time.time()-t0:.1f}s)")
-
-    print("\n=== SimA (l4) ===")
-    t0 = time.time()
-    calibrate_and_eval("SimA (l4)", lambda x0, t: sima_statistic(diffusion, x0, t, device, p=4),
-                        higher_raw_means_member=False, t_candidates=args.t_grid)
-    print(f"  ({time.time()-t0:.1f}s)")
-
-    for mc in args.sima_mc_grid:
-        print(f"\n=== SimA-MC (l4, mc={mc}) ===")
+    if run("loss"):
+        print("\n=== Loss ===")
         t0 = time.time()
-        calibrate_and_eval(
-            f"SimA-MC (l4, mc={mc})",
-            lambda x0, t, mc=mc: sima_mc_statistic(diffusion, x0, t, device, n_mc=mc, p=4),
-            higher_raw_means_member=False, t_candidates=args.sima_mc_t_grid,
-            batched_fn=compute_stat_batched_labeled_mc, q=mc)
+        calibrate_and_eval("Loss", lambda x0, t: loss_statistic(diffusion, x0, t, device),
+                            higher_raw_means_member=False, t_candidates=args.t_grid)
         print(f"  ({time.time()-t0:.1f}s)")
 
-    print("\n=== SecMI_stat ===")
-    t0 = time.time()
-    secmi_candidates = [t for t in args.secmi_t_grid if t > args.secmi_k]
-    calibrate_and_eval(
-        "SecMI_stat",
-        lambda x0, t: secmi_statistic(diffusion, x0, t_sec=t, k=args.secmi_k, device=device),
-        higher_raw_means_member=False, t_candidates=secmi_candidates)
-    print(f"  ({time.time()-t0:.1f}s)")
+    if run("pia"):
+        print("\n=== PIA ===")
+        t0 = time.time()
+        calibrate_and_eval("PIA", lambda x0, t: pia_statistic(diffusion, x0, t, device),
+                            higher_raw_means_member=False, t_candidates=args.t_grid)
+        print(f"  ({time.time()-t0:.1f}s)")
+
+    if run("sima"):
+        print("\n=== SimA (l4) ===")
+        t0 = time.time()
+        calibrate_and_eval("SimA (l4)", lambda x0, t: sima_statistic(diffusion, x0, t, device, p=4),
+                            higher_raw_means_member=False, t_candidates=args.t_grid)
+        print(f"  ({time.time()-t0:.1f}s)")
+
+    if run("sima_mc"):
+        for mc in args.sima_mc_grid:
+            print(f"\n=== SimA-MC (l4, mc={mc}) ===")
+            t0 = time.time()
+            calibrate_and_eval(
+                f"SimA-MC (l4, mc={mc})",
+                lambda x0, t, mc=mc: sima_mc_statistic(diffusion, x0, t, device, n_mc=mc, p=4),
+                higher_raw_means_member=False, t_candidates=args.sima_mc_t_grid,
+                batched_fn=compute_stat_batched_labeled_mc, q=mc)
+            print(f"  ({time.time()-t0:.1f}s)")
+
+    if run("secmi"):
+        print("\n=== SecMI_stat ===")
+        t0 = time.time()
+        secmi_candidates = [t for t in args.secmi_t_grid if t > args.secmi_k]
+        calibrate_and_eval(
+            "SecMI_stat",
+            lambda x0, t: secmi_statistic(diffusion, x0, t_sec=t, k=args.secmi_k, device=device),
+            higher_raw_means_member=False, t_candidates=secmi_candidates)
+        print(f"  ({time.time()-t0:.1f}s)")
 
 
     print("\n" + "=" * 70)
-    print("Dataset: ImageNet-1k (member) / ImageNetV2 (held-out), "
+    print(f"Dataset: {dataset_desc}, "
           "Guided Diffusion 256x256 CLASS-CONDITIONAL")
     print(f"{'Method':<28} {'ASR':>8} {'AUC':>8} {'TPR@1%FPR':>10} {'chosen hp'}")
     print("-" * 70)
     for label, (m, hp) in results.items():
         print(f"{label:<28} {m['asr']*100:>7.2f}% {m['auc']*100:>7.2f}% "
               f"{m['tpr@1%fpr']*100:>9.2f}%  {hp}")
+    print("=" * 70)
+    print("NOTE: every method in this table is a BASELINE. DIME itself is")
+    print("produced by evaluate_dime_imagenet.py (ImageNet-1k vs ImageNetV2)")
+    print("or evaluate_dime_imagenet_control.py (self-split).")
     print("=" * 70)
 
 

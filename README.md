@@ -30,7 +30,14 @@ in the paper.
 | `evaluate_dime.py` | DIME on a DDPM checkpoint (CIFAR-10/100, STL10-U, CelebA). |
 | `evaluate_dime_imagenet.py` | DIME on the class-conditional Guided Diffusion ImageNet checkpoint. |
 | `evaluate.py` | Baselines (Loss, PIA, SecMI, SimA, SimA-MC) on a DDPM checkpoint. |
-| `evaluate_imagenet.py` | The same baselines on the ImageNet checkpoint. |
+| `evaluate_imagenet.py` | The same baselines on the ImageNet checkpoint, for either the ImageNet-1k/V2 design or a self-split (`--split_file`). |
+| `evaluate_dime_ablation.py` | Section 9: the bias-only / crowd-only / combined / M arms and the shuffle placebos, all from one shared query cache. |
+| `evaluate_dime_imagenet_control.py` | Section 8: DIME on an ImageNetV2 self-split, with the stock checkpoint as a negative control. |
+| `build_v2_selfsplit.py` | Section 8: splits ImageNetV2 into two disjoint, class-matched halves. |
+| `subset_split.py` | Section 8: deterministically narrows a split so fine-tuning and evaluation see identical members. |
+| `finetune_adm_v2.py` | Section 8: MPI-free fine-tuning of the Guided Diffusion checkpoint on one half of the split. |
+| `probe_memorization_t.py` | Section 8: one-query-per-image diagnostic for whether a checkpoint memorised its members, and at which timestep. |
+| `run_imagenet_selfsplit.sh` | Section 8: driver for the whole self-split pipeline. |
 | `attacks/` | One module per baseline attack. |
 | `ddpm/` | DDPM model and diffusion process for the from-scratch checkpoints. |
 | `train.py`, `train_dpsgd.py` | Non-private and DP-SGD training (STL10-U, CelebA). |
@@ -215,6 +222,133 @@ for CKPT_DIR in celeba_ddpm_nondp_n1000 celeba_ddpm_dpsgd_eps1_n1000 \
         --n_calib 500 --n_eval 500 --q_ref_grid 1 10 30 --batch_size 32
 done
 ```
+
+## 8. ImageNet self-split experiment
+
+The ImageNet experiment in Section 5 uses ImageNet-1k images as members and
+ImageNetV2 images as non-members. Those two sets are not identically
+distributed, so an attack can in principle separate them on dataset identity
+rather than membership. This section removes that confound by construction.
+
+Members and non-members are **two disjoint halves of ImageNetV2 itself**. The
+stock Guided Diffusion checkpoint saw neither half, so attacking it is a
+negative control — an above-chance result there would indicate a flaw in the
+split, not leakage. We then fine-tune that same checkpoint on side A and
+re-run the identical attacks. Same images, same attacks, same search; the
+only difference is whether the model was fine-tuned on side A.
+
+Requirements: ImageNetV2 (Section 3), `models/256x256_diffusion.pt`
+(Section 2), and a [guided-diffusion](https://github.com/openai/guided-diffusion)
+checkout for the model definition used during fine-tuning.
+
+```bash
+source venv-mia/bin/activate
+
+V2_ROOT=/path/to/imagenetv2-matched-frequency-format-val \
+GD_REPO=/path/to/guided-diffusion \
+bash run_imagenet_selfsplit.sh
+```
+
+The driver runs four stages (`STAGES=split,stock,ft,attack`, individually
+selectable) and its defaults are the configuration that produced the
+reported numbers. Equivalently, by hand:
+
+```bash
+python build_v2_selfsplit.py --v2_root $V2_ROOT --n_per_class 1 \
+    --out data/v2_selfsplit_n1.pt
+python subset_split.py --in data/v2_selfsplit_n1.pt --n_per_side 250 \
+    --out data/v2_sub250.pt
+
+python finetune_adm_v2.py --split_file data/v2_sub250.pt \
+    --checkpoint models/256x256_diffusion.pt --out_dir models/ft250_lr2e-4 \
+    --gd_repo $GD_REPO --epochs 400 --batch_size 8 --microbatch 2 \
+    --lr 2e-4 --ema_rate 0.99 --save_interval 2000 --log_interval 25
+
+# DIME, and the baselines, on each of the two checkpoints
+python evaluate_dime_imagenet_control.py \
+    --checkpoint models/ft250_lr2e-4/model_004000.pt \
+    --split_file data/v2_sub250.pt --q_ref_grid 30 --seeds 0 \
+    --t_grid 300 400 --gamma_grid 0.4 --batch_size 8
+python evaluate_imagenet.py \
+    --checkpoint models/ft250_lr2e-4/model_004000.pt \
+    --split_file data/v2_sub250.pt --methods sima --batch_size 8
+```
+
+### Four things that are easy to get wrong
+
+**Attack the step-4000 checkpoint, not the final one.** By step 4000 each
+image has been seen about 128 times and the plain loss attack reaches ~69%
+AUC, which leaves the baselines unsaturated and the comparison between
+methods meaningful. Later checkpoints drive *every* attack to 99–100% AUC,
+where no method is distinguishable from any other.
+
+**Attack the raw `model_*.pt` weights, not the `ema_*` copies.** The raw
+weights are what the optimiser fitted, which is the right target for a
+memorisation claim.
+
+**Fine-tuning strength is the binding constraint, not attack design.** At
+`--lr 2e-5` with 2 images per class and 12 epochs — a plausible-looking
+configuration — the model's loss on its own training images does not move
+measurably and *no* attack beats chance at any timestep, even though the
+weights shift by ~1% in relative L2. At `--lr 5e-4` the model diverges
+instead: member and non-member loss both exceed the loss of predicting
+zero. `2e-4` sits just under that ceiling. `probe_memorization_t.py` is the
+cheap diagnostic for this — one network pass per image per timestep, well
+under an hour — and it is also how the `--t_grid` above was chosen.
+
+**One image per class is a deliberately easy regime.** With a
+class-conditional model it makes the member image the unique training
+example for its conditional. It corresponds to real few-shot fine-tuning,
+but the fine-tuned figures are **upper bounds**, not estimates of what a
+realistically trained model leaks. At 250 images per side the evaluation
+half holds 125 per side, so the null SD of AUC is 3.66pp and TPR@1%FPR has
+0.8% granularity; the AUC comparison carries the claim.
+
+Runtime on one 24 GB GPU: fine-tune ~2.5 h to step 4000 at ~0.45 it/s;
+each DIME arm ~50–70 min at two timesteps and one gamma; SimA ~10 min.
+`--batch_size 8` is required at 256x256 on 24 GB — the early 256-channel
+blocks need roughly 3 GB per activation tensor, so larger batches OOM.
+
+## 9. Ablation: bias vs. crowding, and the placebo controls
+
+DIME's score mixes a level (squared-bias) term and a divergence (local
+crowding) term at an angle chosen during calibration. This section measures
+what each contributes, and whether the combination is signal or merely the
+product of a larger hyperparameter search.
+
+```bash
+source venv-mia/bin/activate
+
+python evaluate_dime_ablation.py \
+    --checkpoint checkpoints/secmi_cifar100.pt --dataset cifar100 \
+    --data_root ./data --split_path ./data/cifar100_split.npz \
+    --n_calib 500 --n_eval 5000 --q_ref_grid 30 --batch_size 128
+```
+
+All arms are selected and scored from **one shared query cache**, so they
+differ only in which statistic they use, never in how many queries they
+spend:
+
+| Arm | Statistic |
+|---|---|
+| `bias_only` | level only (`theta = pi`) — the submitted Level arm |
+| `crowd_only` | divergence only, with both signs searched |
+| `combined` | free `theta` over `--n_angles` — the method reported as DIME |
+| `M` | the theory-fixed weighting, with no `theta` search |
+
+Two placebo controls accompany them. `shuffle_eval` permutes the divergence
+statistic across images at evaluation time only. `shuffle_full` permutes it
+*and* re-selects every hyperparameter on the permuted signal, keeping the
+full search grid — so if the combined arm's advantage came from
+hyperparameter flexibility rather than from the crowding signal,
+`shuffle_full` would retain it. It does not.
+
+Two cautions when reading the output. The pure arms lie inside the combined
+arm's search grid, so the combined arm's *calibration* AUC is greater than
+or equal to the bias-only arm's by construction; only the held-out
+evaluation numbers are meaningful. And `crowd_only` searches both signs of
+the divergence term because the sign of its association with membership
+flips with `gamma` — fixing one sign a priori understates it.
 
 ## Notes on reproducibility
 
