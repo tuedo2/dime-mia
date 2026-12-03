@@ -219,8 +219,6 @@ def main():
                           "Shape's 5-value grid size for a fairer cost comparison.")
     ap.add_argument("--sima_mc_grid", type=int, nargs="+", default=[10, 30],
                      help="matches SimA's own Table 3 rows (#mc=10, #mc=30)")
-    ap.add_argument("--lrt_t_grid", type=int, nargs="+", default=[10, 90, 190])
-    ap.add_argument("--lrt_alpha_grid", type=float, nargs="+", default=[0.02, 0.06])
     ap.add_argument("--shape_t_grid", type=int, nargs="+", default=[10, 50, 90, 130, 190])
     ap.add_argument("--shape_radius_grid", type=float, nargs="+", default=[0.05, 0.2, 0.4, 0.6])
     ap.add_argument("--shape_n_angles", type=int, default=16)

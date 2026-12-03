@@ -71,8 +71,6 @@ def main():
     ap.add_argument("--T", type=int, default=1000)
     ap.add_argument("--secmi_k", type=int, default=10)
     ap.add_argument("--sima_p_grid", type=int, nargs="+", default=[2, 4])
-    ap.add_argument("--lrt_alpha_grid", type=float, nargs="+",
-                     default=[0.01, 0.02, 0.03, 0.05, 0.08, 0.15, 0.25, 0.4, 0.6])
     ap.add_argument("--calibrate_by", type=str, choices=["auc", "tpr"], default="auc",
                      help="AUC is the default/simple choice here -- since we've confirmed "
                           "our standard-convention numbers already match SecMI/PIA, the "
