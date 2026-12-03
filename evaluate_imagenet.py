@@ -21,15 +21,13 @@ from sklearn.metrics import roc_auc_score, roc_curve
 sys.path.insert(0, ".")
 
 from guided_diffusion_adapter import load_guided_diffusion
-from imagenet_data import load_imagenet_member_heldout, sample_per_class, _base_transform
+from imagenet_data import load_imagenet_member_heldout
 
-import torchvision
 
 from attacks.loss_attack import loss_statistic
 from attacks.pia import pia_statistic
 from attacks.sima import sima_statistic, sima_mc_statistic
 from attacks.secmi import secmi_statistic
-from attacks.common import batched
 
 
 def tpr_at_fpr(labels, scores, target_fpr=0.01):
@@ -89,114 +87,6 @@ def compute_stat_batched_labeled_mc(fn, images, labels, model_wrapper, batch_siz
     return torch.cat(out)
 
 
-# --- LRT+Shape (level + slope) helpers ---
-
-def compute_norms_per_radius_labeled(diffusion, x0, labels, t, radius_grid, model_wrapper,
-                                       device, batch_size, q_ref=1):
-    """q_ref=1: 1:1 image:label. q_ref>1: labels repeated to match the
-    internal per-radius q_ref averaging."""
-    a_t = diffusion.sqrt_alphas_bar[t].item()
-    sigma_t = diffusion.sqrt_one_minus_alphas_bar[t].item()
-    b = x0.shape[0]
-    norms = np.zeros((b, len(radius_grid)))
-    for ri, ratio in enumerate(radius_grid):
-        x0_rep = x0.repeat_interleave(q_ref, dim=0)
-        labels_rep = labels.repeat_interleave(q_ref, dim=0)
-        noise = torch.randn(x0_rep.shape) * (ratio * sigma_t)
-        g_full = a_t * x0_rep + noise
-        col = []
-        for start in range(0, g_full.shape[0], batch_size):
-            end = start + batch_size
-            g_batch = g_full[start:end].to(device)
-            label_batch = labels_rep[start:end].to(device)
-            t_batch = torch.full((g_batch.shape[0],), t, dtype=torch.long, device=device)
-            model_wrapper.current_labels = label_batch
-            with torch.no_grad():
-                eps = diffusion.query_eps(g_batch, t_batch)
-            col.append(eps.flatten(1).norm(dim=1).cpu())
-        norms_flat = torch.cat(col)  # (b*q_ref,)
-        norms[:, ri] = norms_flat.view(b, q_ref).mean(dim=1).numpy()
-    model_wrapper.current_labels = None
-    return norms
-
-
-def slope_between(norms, radius_grid, i_low, i_high):
-    r = np.array(radius_grid)
-    return (norms[:, i_high] - norms[:, i_low]) / (r[i_high] - r[i_low])
-
-
-def grid_search_level_and_direction(norms_calib, labels_calib, radius_grid, n_angles):
-    slope_calib = slope_between(norms_calib, radius_grid, 0, len(radius_grid) - 1)
-    best_i_level, best_theta, best_auc, best_stats = None, None, -1, None
-    for i_level in range(len(radius_grid)):
-        level_calib = norms_calib[:, i_level]
-        mean_l, std_l = level_calib.mean(), level_calib.std() + 1e-8
-        mean_s, std_s = slope_calib.mean(), slope_calib.std() + 1e-8
-        level_std = (level_calib - mean_l) / std_l
-        slope_std = (slope_calib - mean_s) / std_s
-        for theta in np.linspace(0, 2 * np.pi, n_angles, endpoint=False):
-            score = np.cos(theta) * level_std + np.sin(theta) * slope_std
-            auc = roc_auc_score(labels_calib, score)
-            if auc > best_auc:
-                best_auc, best_i_level, best_theta = auc, i_level, theta
-                best_stats = (mean_l, std_l, mean_s, std_s)
-    return best_i_level, best_theta, best_auc, best_stats
-
-
-def apply_level_and_direction(norms_eval, radius_grid, i_level, theta, stats):
-    mean_l, std_l, mean_s, std_s = stats
-    level_eval = norms_eval[:, i_level]
-    slope_eval = slope_between(norms_eval, radius_grid, 0, len(radius_grid) - 1)
-    level_std = (level_eval - mean_l) / std_l
-    slope_std = (slope_eval - mean_s) / std_s
-    return np.cos(theta) * level_std + np.sin(theta) * slope_std
-
-
-def run_shape_method(label, member_calib, member_calib_labels, heldout_calib, heldout_calib_labels,
-                      member_eval, member_eval_labels, heldout_eval, heldout_eval_labels,
-                      labels_calib, labels_eval, diffusion, model_wrapper, device, args, q_ref):
-    t0 = time.time()
-    best_overall = {"auc": -1, "t": None, "i_level": None, "theta": None, "stats": None}
-    for t in args.shape_t_grid:
-        norms_calib_m = compute_norms_per_radius_labeled(
-            diffusion, member_calib, member_calib_labels, t, args.shape_radius_grid,
-            model_wrapper, device, args.batch_size, q_ref)
-        norms_calib_h = compute_norms_per_radius_labeled(
-            diffusion, heldout_calib, heldout_calib_labels, t, args.shape_radius_grid,
-            model_wrapper, device, args.batch_size, q_ref)
-        norms_calib = np.concatenate([norms_calib_m, norms_calib_h], axis=0)
-        i_level, theta, auc, stats = grid_search_level_and_direction(
-            norms_calib, labels_calib, args.shape_radius_grid, args.shape_n_angles)
-        if auc > best_overall["auc"]:
-            best_overall = {"auc": auc, "t": t, "i_level": i_level, "theta": theta, "stats": stats}
-    print(f"  [{label}] calibrated t={best_overall['t']}, "
-          f"level_radius={args.shape_radius_grid[best_overall['i_level']]}, "
-          f"theta={best_overall['theta']:.3f} (val AUC={best_overall['auc']:.4f})")
-
-    best_t = best_overall["t"]
-    norms_eval_m = compute_norms_per_radius_labeled(
-        diffusion, member_eval, member_eval_labels, best_t, args.shape_radius_grid,
-        model_wrapper, device, args.batch_size, q_ref)
-    norms_eval_h = compute_norms_per_radius_labeled(
-        diffusion, heldout_eval, heldout_eval_labels, best_t, args.shape_radius_grid,
-        model_wrapper, device, args.batch_size, q_ref)
-    norms_eval = np.concatenate([norms_eval_m, norms_eval_h], axis=0)
-    scores_eval = apply_level_and_direction(norms_eval, args.shape_radius_grid,
-                                             best_overall["i_level"], best_overall["theta"],
-                                             best_overall["stats"])
-    metrics = {
-        "auc": roc_auc_score(labels_eval, scores_eval),
-        "asr": best_balanced_accuracy(labels_eval, scores_eval),
-        "tpr@1%fpr": tpr_at_fpr(labels_eval, scores_eval, 0.01),
-    }
-    n_q = len(args.shape_radius_grid) * q_ref
-    print(f"  [{label}] TEST: AUC={metrics['auc']:.4f} ASR={metrics['asr']:.4f} "
-          f"TPR@1%FPR={metrics['tpr@1%fpr']:.4f}  (#Query={n_q})")
-    print(f"  ({time.time()-t0:.1f}s)")
-    return metrics, {"t": best_t, "radius": args.shape_radius_grid[best_overall["i_level"]],
-                      "n_query": n_q}
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--checkpoint", type=str, required=True)
@@ -235,13 +125,6 @@ def main():
                           "Shape's 5-value grid size for a fairer cost comparison.")
     ap.add_argument("--sima_mc_grid", type=int, nargs="+", default=[10, 30],
                      help="matches SimA's own Table 3 rows (#mc=10, #mc=30)")
-    ap.add_argument("--shape_t_grid", type=int, nargs="+", default=[10, 50, 90, 130, 190])
-    ap.add_argument("--shape_radius_grid", type=float, nargs="+", default=[0.05, 0.2, 0.4, 0.6])
-    ap.add_argument("--shape_n_angles", type=int, default=16)
-    ap.add_argument("--shape_mc_q_ref", type=int, default=3,
-                     help="multi-query tier for LRT+Shape-MC, matching the spirit of "
-                          "SimA-MC's q=10/30 rows -- kept modest (3) given each q_ref "
-                          "multiplies cost by (radii x q_ref) at this resolution")
     ap.add_argument("--batch_size", type=int, default=8)
     ap.add_argument("--T", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=2025)
