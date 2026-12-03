@@ -5,6 +5,40 @@ model checkpoint, this repo evaluates membership inference attacks
 (including DIME, our method) against it, matching the tables and figures
 in the paper.
 
+## 0. Artifact availability
+
+- **License:** MIT (see `LICENSE`). Baseline attacks and model code adapted
+  from prior work remain under their original licenses; `LICENSE` lists each
+  component and the paper to cite for it.
+- **Archival version:** this repository is archived with a permanent DOI at
+  <!-- AE: replace with the Zenodo DOI before submitting the artifact -->
+  `https://doi.org/10.5281/zenodo.XXXXXXX`. The GitHub repository is the
+  development version; the DOI above resolves to the exact snapshot
+  evaluated for the paper.
+- **How to cite:** see `CITATION.cff`.
+- **What is *not* included:** no model checkpoints, datasets, or other
+  third-party files are redistributed here. Sections 2 and 3 give the
+  provenance of each and the exact commands to obtain or regenerate it.
+  Everything in this repository is source code and documentation, so a
+  fresh clone is a few hundred kilobytes.
+
+### What's in this repository
+
+| Path | Purpose |
+|---|---|
+| `dime_core.py` | The DIME statistic: base/perturbed queries, the level and divergence estimators, and the calibration grid search. |
+| `evaluate_dime.py` | DIME on a DDPM checkpoint (CIFAR-10/100, STL10-U, CelebA). |
+| `evaluate_dime_imagenet.py` | DIME on the class-conditional Guided Diffusion ImageNet checkpoint. |
+| `evaluate.py` | Baselines (Loss, PIA, SecMI, SimA, SimA-MC) on a DDPM checkpoint. |
+| `evaluate_imagenet.py` | The same baselines on the ImageNet checkpoint. |
+| `attacks/` | One module per baseline attack. |
+| `ddpm/` | DDPM model and diffusion process for the from-scratch checkpoints. |
+| `train.py`, `train_dpsgd.py` | Non-private and DP-SGD training (STL10-U, CelebA). |
+| `make_split.py` | Member / held-out splits for the main results table. |
+| `make_split_celeba_identity_aware_capped.py` | The identity-aware capped CelebA split, used **only** by the DP-SGD section. |
+| `data.py`, `imagenet_data.py`, `checkpoint_loader.py`, `guided_diffusion_adapter.py` | Dataset, checkpoint and model-wrapper plumbing. |
+| `docs/` | Figure sources for the project page. |
+
 ## 1. Setup
 
 Two isolated environments are required: one for everything except DP-SGD
@@ -18,7 +52,7 @@ pip install -r requirements.txt --extra-index-url https://download.pytorch.org/w
 
 python -m venv venv-mia-dpsgd
 source venv-mia-dpsgd/bin/activate
-pip install -r requirements-dpsgd.txt --extra-index-url https://download.pytorch.org/whl/cu124
+pip install -r requirements_dpsgd.txt --extra-index-url https://download.pytorch.org/whl/cu124
 ```
 
 ## 2. Getting model checkpoints
@@ -142,14 +176,14 @@ the method reported as DIME in the paper.**
 ## 6. Running baselines (Loss, PIA, SecMI, SimA, SimA-MC)
 
 ```bash
-python baselines/evaluate.py \
+python evaluate.py \
     --checkpoint checkpoints/secmi_cifar10.pt --dataset cifar10 \
     --data_root ./data --split_path ./data/member_split.npz \
     --n_calib 500 --n_eval 12500 --batch_size 128
 ```
 
 ```bash
-python baselines/evaluate_imagenet.py \
+python evaluate_imagenet.py \
     --checkpoint models/256x256_diffusion.pt \
     --imagenet1k_root /path/to/imagenet1k \
     --imagenetv2_root /path/to/imagenetv2
@@ -169,7 +203,7 @@ python make_split_celeba_identity_aware_capped.py \
 ```
 
 Then, after training all four checkpoints (Section 4), run
-`evaluate_dime.py` and `baselines/evaluate.py` against each:
+`evaluate_dime.py` and `evaluate.py` against each:
 
 ```bash
 for CKPT_DIR in celeba_ddpm_nondp_n1000 celeba_ddpm_dpsgd_eps1_n1000 \

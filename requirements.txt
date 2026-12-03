@@ -1,7 +1,7 @@
 # Main environment ("mia") -- used for everything EXCEPT DP-SGD training:
 # model training (non-DP), DIME/baseline evaluation, figure generation.
 # Deliberately excludes opacus -- kept in a separate environment
-# (requirements-dpsgd.txt) to avoid a dual-cuDNN conflict between opacus
+# (requirements_dpsgd.txt) to avoid a dual-cuDNN conflict between opacus
 # and this torch build.
 #
 # PyTorch requires the CUDA-specific extra index; install with:
