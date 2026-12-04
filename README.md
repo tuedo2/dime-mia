@@ -11,8 +11,7 @@ in the paper.
   from prior work remain under their original licenses; `LICENSE` lists each
   component and the paper to cite for it.
 - **Archival version:** this repository is archived with a permanent DOI at
-  <!-- AE: replace with the Zenodo DOI before submitting the artifact -->
-  `https://doi.org/10.5281/zenodo.XXXXXXX`. The GitHub repository is the
+    `https://doi.org/10.5281/zenodo.24808457`. The GitHub repository is the
   development version; the DOI above resolves to the exact snapshot
   evaluated for the paper.
 - **How to cite:** see `CITATION.cff`.
