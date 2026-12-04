@@ -13,6 +13,7 @@ authors:
     given-names: Daniel
     affiliation: "University of Illinois Urbana-Champaign"
 license: MIT
+doi: 10.5281/zenodo.24808457
 repository-code: "https://github.com/tuedo2/dime-mia"
 keywords:
   - membership inference
