@@ -10,10 +10,13 @@ in the paper.
 - **License:** MIT (see `LICENSE`). Baseline attacks and model code adapted
   from prior work remain under their original licenses; `LICENSE` lists each
   component and the paper to cite for it.
-- **Archival version:** this repository is archived with a permanent DOI at
-    `https://doi.org/10.5281/zenodo.24808457`. The GitHub repository is the
-  development version; the DOI above resolves to the exact snapshot
-  evaluated for the paper.
+- **Archival version:** this repository is archived on Zenodo under the
+  concept DOI `https://doi.org/10.5281/zenodo.24808457`, which always
+  resolves to the latest archived release. Each release also carries its
+  own immutable version DOI, listed on the Zenodo record; the version
+  evaluated for the paper is v1.0.1,
+  `https://doi.org/10.5281/zenodo.24808892`. The GitHub repository is the
+  development version.
 - **How to cite:** see `CITATION.cff`.
 - **What is *not* included:** no model checkpoints, datasets, or other
   third-party files are redistributed here. Sections 2 and 3 give the
