@@ -92,12 +92,15 @@ python make_split.py --dataset stl10u --out_path ./data/stl10u_split.npz
 python make_split.py --dataset celeba --out_path ./data/celeba_split.npz
 ```
 
-By default this uses **SimA's stated split sizes** (50,000 for STL10-U,
-30,000 for CelebA) rather than half of each dataset's total size --
-important for CelebA specifically, since its true training split
-(162,770 images) is far larger than SimA's 30k/30k convention, so relying
-on an automatic `n_total // 2` default would silently produce the wrong
-split size. Override with `--n_member` if you need a different size.
+By default this draws **10,000 members for STL10-U and 30,000 for CelebA**
+(10k/10k and 30k/30k member/held-out), rather than half of each dataset's
+total size. This matters for CelebA in particular: its official training
+split is 162,770 images, so relying on an automatic `n_total // 2` default
+would silently produce a far larger member set than the one used in the
+paper. Override with `--n_member` if you need a different size.
+
+These are our own splits and are **not** the splits used by SimA; do not
+expect them to line up with the split sizes quoted in that paper.
 
 For CIFAR-10/CIFAR-100, use the member split files provided directly by
 SecMI's repo (`member_split.npz`, `cifar100_split.npz`) rather than
@@ -120,14 +123,19 @@ python train.py --data_root ./data --dataset stl10u \
     --split_path ./data/stl10u_split.npz \
     --logdir ./logs/stl10u_ddpm --batch_size 128 \
     --lr 2e-4 --warmup 5000 --grad_clip 1.0 --ema_decay 0.999 \
-    --total_steps 320000 --ckpt_every 20000 --sample_every 20000
+    --total_steps 18000 --ckpt_every 2000 --sample_every 2000
 
 python train.py --data_root ./data --dataset celeba \
     --split_path ./data/celeba_split.npz \
     --logdir ./logs/celeba_ddpm --batch_size 128 \
     --lr 2e-4 --warmup 5000 --grad_clip 1.0 --ema_decay 0.999 \
-    --total_steps 320000 --ckpt_every 20000 --sample_every 20000
+    --total_steps 60000 --ckpt_every 10000 --sample_every 10000
 ```
+
+These are the step counts used for the paper: 18k for STL10-U and 60k for
+CelebA, both from scratch on a single A40. Training writes checkpoints to
+`<logdir>/ckpts/`; the evaluation commands below read
+`<logdir>/ckpts/latest.pt`.
 
 ### DP-SGD defense section (Section 7 only)
 
@@ -159,13 +167,43 @@ python train_dpsgd.py --data_root ./data --dataset celeba \
 
 ## 5. Running DIME
 
+**Always pass `--n_calib` and `--n_eval` explicitly, and pass the same
+values to `evaluate_dime.py` and to `evaluate.py`.** Their defaults differ
+(`--n_eval` is 5000 in the first and 12500 in the second), so omitting the
+flag scores DIME and the baselines on different evaluation sets -- and
+because the RNG draw order shifts with the size, on different images, not
+merely a different number of them. The values below are the ones used for
+the paper.
+
 ```bash
 source venv-mia/bin/activate
 
+# CIFAR-10   (member split 25k/25k, from SecMI)
 python evaluate_dime.py \
     --checkpoint checkpoints/secmi_cifar10.pt --dataset cifar10 \
     --data_root ./data --split_path ./data/member_split.npz \
     --n_calib 500 --n_eval 12500 \
+    --q_ref_grid 1 10 30 --batch_size 128
+
+# CIFAR-100  (member split 25k/25k, from SecMI)
+python evaluate_dime.py \
+    --checkpoint checkpoints/secmi_cifar100.pt --dataset cifar100 \
+    --data_root ./data --split_path ./data/cifar100_split.npz \
+    --n_calib 500 --n_eval 12500 \
+    --q_ref_grid 1 10 30 --batch_size 128
+
+# STL10-U    (member split 10k/10k, ours; see Section 3)
+python evaluate_dime.py \
+    --checkpoint logs/stl10u_ddpm/ckpts/latest.pt --dataset stl10u \
+    --data_root ./data --split_path ./data/stl10u_split.npz \
+    --n_calib 500 --n_eval 5000 \
+    --q_ref_grid 1 10 30 --batch_size 128
+
+# CelebA     (member split 30k/30k, ours; see Section 3)
+python evaluate_dime.py \
+    --checkpoint logs/celeba_ddpm/ckpts/latest.pt --dataset celeba \
+    --data_root ./data --split_path ./data/celeba_split.npz \
+    --n_calib 500 --n_eval 10000 \
     --q_ref_grid 1 10 30 --batch_size 128
 ```
 
@@ -184,11 +222,29 @@ the method reported as DIME in the paper.**
 
 ## 6. Running baselines (Loss, PIA, SecMI, SimA, SimA-MC)
 
+Same four datasets, with `--n_calib` / `--n_eval` matched to Section 5 so
+that DIME and the baselines are scored on identical evaluation sets:
+
 ```bash
 python evaluate.py \
     --checkpoint checkpoints/secmi_cifar10.pt --dataset cifar10 \
     --data_root ./data --split_path ./data/member_split.npz \
     --n_calib 500 --n_eval 12500 --batch_size 128
+
+python evaluate.py \
+    --checkpoint checkpoints/secmi_cifar100.pt --dataset cifar100 \
+    --data_root ./data --split_path ./data/cifar100_split.npz \
+    --n_calib 500 --n_eval 12500 --batch_size 128
+
+python evaluate.py \
+    --checkpoint logs/stl10u_ddpm/ckpts/latest.pt --dataset stl10u \
+    --data_root ./data --split_path ./data/stl10u_split.npz \
+    --n_calib 500 --n_eval 5000 --batch_size 128
+
+python evaluate.py \
+    --checkpoint logs/celeba_ddpm/ckpts/latest.pt --dataset celeba \
+    --data_root ./data --split_path ./data/celeba_split.npz \
+    --n_calib 500 --n_eval 10000 --batch_size 128
 ```
 
 ```bash
@@ -222,6 +278,20 @@ for CKPT_DIR in celeba_ddpm_nondp_n1000 celeba_ddpm_dpsgd_eps1_n1000 \
         --dataset celeba --data_root ./data \
         --split_path ./data/celeba_split_n1000_identity_aware_capped.npz \
         --n_calib 500 --n_eval 500 --q_ref_grid 1 10 30 --batch_size 32
+done
+```
+
+and the baselines over the same four checkpoints, with matching
+`--n_calib` / `--n_eval`:
+
+```bash
+for CKPT_DIR in celeba_ddpm_nondp_n1000 celeba_ddpm_dpsgd_eps1_n1000 \
+                celeba_ddpm_dpsgd_eps4_n1000 celeba_ddpm_dpsgd_eps10_n1000; do
+    python evaluate.py \
+        --checkpoint logs/${CKPT_DIR}/ckpts/latest.pt \
+        --dataset celeba --data_root ./data \
+        --split_path ./data/celeba_split_n1000_identity_aware_capped.npz \
+        --n_calib 500 --n_eval 500 --batch_size 32
 done
 ```
 
