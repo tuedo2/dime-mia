@@ -12,10 +12,7 @@ in the paper.
   component and the paper to cite for it.
 - **Archival version:** this repository is archived on Zenodo under the
   concept DOI `https://doi.org/10.5281/zenodo.24808457`, which always
-  resolves to the latest archived release. Each release also carries its
-  own immutable version DOI, listed on the Zenodo record; the version
-  evaluated for the paper is v1.0.3,
-  `https://doi.org/10.5281/zenodo.24808892`. The GitHub repository is the
+  resolves to the latest archived release. The GitHub repository is the
   development version.
 - **How to cite:** see `CITATION.cff`.
 - **What is *not* included:** no model checkpoints, datasets, or other
