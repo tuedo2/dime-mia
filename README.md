@@ -14,7 +14,7 @@ in the paper.
   concept DOI `https://doi.org/10.5281/zenodo.24808457`, which always
   resolves to the latest archived release. Each release also carries its
   own immutable version DOI, listed on the Zenodo record; the version
-  evaluated for the paper is v1.0.1,
+  evaluated for the paper is v1.0.3,
   `https://doi.org/10.5281/zenodo.24808892`. The GitHub repository is the
   development version.
 - **How to cite:** see `CITATION.cff`.
